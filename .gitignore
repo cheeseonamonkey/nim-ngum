@@ -1,0 +1,28 @@
+# Nim
+*.o
+*.obj
+*.exe
+nimcache/
+.nimble/
+
+# Compiled tests (keep source and configuration files)
+tests/*
+!tests/*.nim
+!tests/*.cfg
+
+# Build output
+/ngum
+/tests.out
+dist/
+public/
+
+# Local assistant state
+/.pi/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
