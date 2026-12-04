@@ -16,6 +16,19 @@ type
     idx*: int            ## 256-color index (0..255)
     r*, g*, b*: uint8    ## truecolor channels
 
+template rgb*(red, green, blue: static[int]): Color =
+  ## Create a truecolor value with compile-time checked channels.
+  static:
+    doAssert red in 0..255 and green in 0..255 and blue in 0..255,
+      "RGB channels must be in 0..255"
+  Color(kind: ckHex, r: uint8(red), g: uint8(green), b: uint8(blue))
+
+template ansiColor*(index: static[int]): Color =
+  ## Create a 256-color value with a compile-time checked index.
+  static:
+    doAssert index in 0..255, "ANSI color index must be in 0..255"
+  Color(kind: ck256, idx: index)
+
 # Named colors → their 256-color index (lipgloss-compatible mapping).
 const baseNames*: array[16, string] = [
   "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",

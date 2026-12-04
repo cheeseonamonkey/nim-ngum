@@ -46,6 +46,10 @@ import ngum
 let styled = newStyle().foreground(parseColor("cyan")).padding(1, 2)
 echo styled.render("Hello")
 
+# Compile-time checked colors
+const accent = rgb(80, 180, 240)
+echo newStyle().foreground(accent).render("Hello")
+
 # Key decoding
 echo decode("\x1b[A").string  # up
 
@@ -100,4 +104,4 @@ step from creating a GitHub release.
 
 ## License
 
-MIT (soul clause); see `LICENSE`.
+MIT+

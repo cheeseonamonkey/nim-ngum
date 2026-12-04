@@ -2,7 +2,7 @@
 import std/[os, osproc]
 import ./[interactive, formatting]
 import ../version
-import ../../gloss/[style, color, ttyout, layout, cliutils, border]
+import ../../gloss/[style, color, ttyout, border]
 
 const helpText = """ngum — composable terminal tools
 

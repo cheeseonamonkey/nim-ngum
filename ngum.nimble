@@ -4,7 +4,7 @@
 version       = "0.3.0"
 author        = "adh"
 description   = "Charm gum for Nim: ANSI-aware styling, layout, input (keys + mouse), and terminal control — as composable library modules."
-license       = "MIT (soul clause)"
+license       = "MIT+"
 srcDir        = "src"
 installExt    = @["nim"]
 bin           = @["ngum"]
