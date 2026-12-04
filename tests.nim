@@ -10,10 +10,8 @@ import std/[os, osproc, strutils, terminal]
 # runner works when invoked directly (`nim c -r tests.nim`) as well as via
 # `nimble test`.
 proc depPath(pkg: string): string =
-  for dir in [
-    getHomeDir() / ".nimble" / "pkgs2",
-    getHomeDir() / ".nimble" / "pkgs",
-  ]:
+  let nimbleDir = getEnv("NIMBLE_DIR", getHomeDir() / ".nimble")
+  for dir in [nimbleDir / "pkgs2", nimbleDir / "pkgs"]:
     for d in walkDirs(dir / pkg & "-*"):
       return d
   ""

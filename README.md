@@ -75,9 +75,9 @@ reuse these primitives. Importing the library never starts the CLI.
 you need:
 
 ```nim
-import ngum/gloss/style
-import ngum/gloss/color
-import ngum/gloss/ansi
+import gloss/style
+import gloss/color
+import gloss/ansi
 
 let s = newStyle().bold()
 ```
