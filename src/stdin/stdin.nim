@@ -12,7 +12,7 @@ type
     ansiStrip*: bool
     singleLine*: bool
 
-proc isEmpty*(input: File = stdin): bool =
+proc isEmpty*(input: File = system.stdin): bool =
   ## True when nothing was piped into `input`.
   ##
   ## Mirrors Go: empty when not a fifo/pipe, or when size is 0. A tty therefore
@@ -23,7 +23,7 @@ proc isEmpty*(input: File = stdin): bool =
     return true
   S_ISFIFO(st.st_mode) == false and st.st_size == 0
 
-proc readAll*(input: File = stdin): string =
+proc readAll*(input: File = system.stdin): string =
   ## Read every byte from `input` until EOF.
   result = newStringOfCap(4096)
   var buf: array[4096, char]
@@ -34,7 +34,7 @@ proc readAll*(input: File = stdin): string =
     result.setLen(prev + n)
     copyMem(addr result[prev], addr buf[0], n)
 
-proc read*(opts: ReadOptions = ReadOptions(); input: File = stdin): string =
+proc read*(opts: ReadOptions = ReadOptions(); input: File = system.stdin): string =
   ## Read stdin like `gum`'s stdin.Read: optionally first line only, then trim
   ## surrounding whitespace and optionally strip ANSI sequences.
   if isEmpty(input):
