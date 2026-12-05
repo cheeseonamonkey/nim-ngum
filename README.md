@@ -1,13 +1,42 @@
 # ngum
 
-Gum-inspired shell commands and reusable terminal primitives for Nim.
-One package provides both the **`ngum` executable** and **`import ngum`**.
-This is an independent project, not an official Charm port or a complete
-replacement for every gum command/flag.
+[![GitHub](https://img.shields.io/badge/github-cheeseonamonkey%2Fnim--ngum-8b5cf6)](https://github.com/cheeseonamonkey/nim-ngum)
+[![License](https://img.shields.io/badge/license-MIT%2B-8b5cf6)](https://github.com/cheeseonamonkey/nim-ngum/blob/main/LICENSE)
 
-## Install from source
+**ngum started as a gum port. It didn't stay one.** What began as a Nim
+reimplementation of Charm's gum CLI has grown into a small, composable TUI
+toolkit: the `ngum` executable for scripts *and* an `import ngum` library for
+building your own interfaces. Menus nest, toggle, typeahead, and scroll —
+and they drop into other widgets instead of taking over your whole program.
+This is an independent project, not an official Charm port.
 
-Requires Nim 2.0+ and Nimble.
+- **Source:** <https://github.com/cheeseonamonkey/nim-ngum>
+- **Stars, issues, PRs welcome:** <https://github.com/cheeseonamonkey/nim-ngum>
+
+## What it looks like
+
+```sh
+ngum choose --color purple 'Apple' 'Banana' 'Cherry'   # the classic pick-one
+ngum choose --no-limit --color coral 'x' 'y' 'z'       # multi-pick, [x] toggles
+ngum filter --color teal 'Apple' 'Banana' 'Cherry'     # hunt-and-pick
+ngum confirm --color gold 'Deploy now?'                # yes/no with a personality
+ngum input --color mint --placeholder 'type here'      # little text field
+ngum spin --color sky -- sh -c 'sleep 2'               # small drama while it runs
+```
+
+`--color` takes named colors (`purple`, `teal`, `gold`, `coral`, …),
+`0-255`, `#RRGGBB`, `#RGB`, or `rgb(r,g,b)`. Invalid values print a swatch
+grid painted in the colors themselves.
+
+## Install
+
+From a `.deb` (Debian/Ubuntu):
+
+```sh
+dpkg -i ngum_0.4.0-amd64.deb   # or build one: see Development
+```
+
+From source (requires Nim 2.0+ and Nimble):
 
 ```sh
 nimble install -y
@@ -17,18 +46,26 @@ ngum --help
 Nimble installs the executable into its `bin` directory (normally
 `~/.nimble/bin`). Add that directory to `PATH` if needed.
 `nimble install -d` installs dependencies only; it does not install the CLI.
-The package has not yet been registered in the Nimble package index.
 
 ## Shell usage
 
 ```sh
 ngum style --foreground cyan --bold 'Hello'
-ngum choose Apple Banana Cherry
+ngum choose --color purple Apple Banana Cherry
+ngum choose --no-limit Apple Banana Cherry
 printf 'Apple\nBanana\nCherry\n' | ngum filter
 name=$(ngum input)
 ngum confirm 'Continue?' && echo 'Confirmed'
 ngum spin -- sh -c 'sleep 1'
 ```
+
+All interactive commands accept `--color COLOR` (default `purple`):
+named colors (`purple`, `gray`, `pink`, …), `0-255`, `#RRGGBB`,
+`#RGB`, or `rgb(r,g,b)`. An invalid color prints a swatch grid. Selected
+rows use bold accent text; unselected rows are faint.
+
+`choose --no-limit` gives multi-select: space toggles items, Enter
+prints all selected items, one per line.
 
 Prompts are keyboard-driven: arrow keys move, Enter accepts, Escape cancels.
 Interactive UI goes to **stderr**, selected values to **stdout**, so results
@@ -38,6 +75,71 @@ format, log, and spin. `spin` currently runs a child with a status message,
 not an animated spinner. More gum commands remain to be implemented.
 
 ## Library usage
+
+### Menus (library only — no CLI)
+
+A `MenuNode` tree driven by one `Widget[MenuState]`:
+
+```nim
+import ngum
+
+var debugOn = false
+let menu = newMenu("Deploy Console", @[
+  itemNode("Deploy", action("deploy"), hint = "ship to production",
+           badge = "prod", shortcut = "d",
+           description = "Runs the release pipeline, then rolls out."),
+  submenuNode("Environment", @[
+    itemNode("Staging", action("staging"), hint = "safe sandbox"),
+    itemNode("Production", action("production")),
+    separatorNode(),
+    toggleNode("Debug logging", "debug", checked = debugOn),
+  ], badge = "3"),
+])
+
+let final = menu.run(theme = newTheme(parseColor("purple")), pageSize = 10)
+echo final.command.id      # "deploy" or "" when cancelled
+echo final.checkedIds      # toggle ids left on
+```
+
+Optional node arguments add badges, hints and descriptions; `toggleNode`
+adds a checkbox. Use `newTheme` to customize styling and `pageSize` to
+limit visible items. Typeahead and a configurable `MenuKeys` keymap are
+available without adding CLI subcommands.
+
+Embed `MenuState` and call `menuUpdate`/`menuRender` to compose menus with
+other widgets. `menuUpdate` returns `quitCmd()` on selection or cancellation;
+an enclosing application can intercept it instead of quitting. A runnable
+demo lives in `examples/menu_demo.nim`.
+
+### Building composable TUIs
+
+This is where ngum really earns its keep: every other feature here (menus,
+inputs, styling) is a widget you can embed. `ngum/extras` brings the whole
+composition surface together in one import — style, layout, the tea event
+loop, widgets, and menus — so a screen is just a state object plus a
+`render`/`handle` pair:
+
+### Building custom TUIs
+
+```nim
+import ngum/extras   # style, layout, tea runtime, widget, menu, components
+
+type MyState = object
+  menu: MenuState
+  progress: int
+
+let w = widget[MyState](
+  proc(s: MyState; ctx: RenderCtx): string =
+    framed("My App", menuRender(s.menu) & "\n" & progressBar(s.progress, 100)),
+  proc(s: var MyState; msg: Msg): Cmd = menuUpdate(s.menu, msg))
+let final = run(w, MyState())
+```
+
+`ngum/extras` (also re-exported from `import ngum`) bundles the whole
+composition surface plus `bordered`, `framed`, `progressBar`, and
+`badge` helpers.
+
+### Primitives
 
 ```nim
 import ngum
@@ -98,10 +200,19 @@ nimble dist        # release build of ./ngum; no dist directory or tarball
 nimble check       # package metadata validation
 ```
 
+Build the `.deb` (release binary + Debian packaging):
+
+```sh
+nim c -d:release -o:build/ngum src/ngum.nim   # needs -p paths for graphemes/unicodedb when run outside nimble
+dpkg-deb --root-owner-group --build build/deb/ngum_<v>-amd64 build/ngum_<v>-amd64.deb
+```
+
 CI builds and tests the package on pushes and pull requests. Tags trigger a
 GitHub release build; registering a package in Nimble's index is a separate
 step from creating a GitHub release.
 
 ## License
 
-MIT+
+MIT+ — see [LICENSE](LICENSE).
+
+Feedback and contributions: <https://github.com/cheeseonamonkey/nim-ngum>

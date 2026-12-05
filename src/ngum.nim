@@ -26,6 +26,8 @@ import ./exit/exit
 import ./ngum/components
 import ./ngum/widget
 import ./ngum/version
+import ./ngum/menu
+import ./ngum/extras
 
 export ansi
 export color
@@ -44,6 +46,8 @@ export exit
 export components
 export widget
 export version
+export menu
+export extras
 
 when isMainModule:
   import ngum/cli/app

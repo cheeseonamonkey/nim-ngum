@@ -56,8 +56,10 @@ proc getWinSize*(): (int, int) =
   when not defined(windows):
     var winsize: IOctl_WinSize
     if ioctl(getFileHandle(stdout).FileHandle, TIOCGWINSZ, addr winsize) == 0:
-      rows = max(1, int(winsize.ws_row))
-      cols = max(1, int(winsize.ws_col))
+      let r = int(winsize.ws_row)
+      let c = int(winsize.ws_col)
+      if r > 0: rows = r
+      if c > 0: cols = c
   try:
     let value = getEnv("LINES")
     if value.len > 0: rows = max(1, parseInt(value))

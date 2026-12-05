@@ -21,7 +21,8 @@ proc formattingHelp*(command: string): string =
   of "style":
     result = """Usage: ngum style [OPTIONS] [TEXT ...]
 Styles text arguments joined with newlines, or piped stdin.
-  --foreground COLOR  --background COLOR  Named, 0-255, or #RRGGBB colors
+  --foreground COLOR  --background COLOR  Named (gray/purple/…), 0-255,
+                      #RRGGBB, #RGB, or rgb(r,g,b) colors
   --bold[=BOOL]  --italic[=BOOL]  --underline[=BOOL]
   --border STYLE      none, normal, rounded, thick, double, hidden
   --padding VALUES    Quoted 1, 2, or 4 nonnegative integers (CSS order)
@@ -69,9 +70,7 @@ proc boolean(value, flag: string): bool =
   else: raise newException(ValueError, flag & " expects true or false")
 
 proc selectedColor(value, flag: string): Color =
-  result = parseColor(value)
-  if value.len > 0 and result.kind == ckNone:
-    raise newException(ValueError, flag & ": invalid color '" & value & "'")
+  result = parseColorStrict(value, flag)
 
 proc selectedBorder(value: string): BorderStyle =
   case value.toLowerAscii()

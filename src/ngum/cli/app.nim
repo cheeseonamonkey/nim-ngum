@@ -1,5 +1,5 @@
 ## Command-line entry point. Interactive views use stderr; results use stdout.
-import std/[os, osproc]
+import std/[os, osproc, strutils]
 import ./[interactive, formatting]
 import ../version
 import ../../gloss/[style, color, ttyout, border]
@@ -28,29 +28,50 @@ proc renderBlock(body: string): string =
   let style = newStyle().border(normalBorder()).padding(1, 2)
   style.render(body)
 
-proc runSpin(args: seq[string]): int =
+proc runSpin*(args: seq[string]): int =
   if args.len == 0 or args == @["--help"]:
     let s = newStyle().foreground(parseColor("cyan")).bold()
-    ttyout.writeRaw(render(s, "ngum spin — run a command with a status message") & "\n\n")
-    ttyout.writeRaw("Usage: ngum spin [--title TEXT] -- COMMAND [ARG ...]\n")
+    ttyout.writeRaw(render(s, "ngum spin — let the command run, with a little drama") & "\n\n")
+    ttyout.writeRaw("Usage: ngum spin [--color COLOR] [--title TEXT] -- COMMAND [ARG ...]\n")
     ttyout.writeRaw("Runs COMMAND directly, preserving its output and exit status.\n")
+    ttyout.writeRaw("--color COLOR  sets the status-line color (default purple; invalid value prints the swatch grid and exits 2).\n")
     return 0
   var i = 0
   var title = "Running..."
-  if args[i] == "--title":
-    if args.len < 3:
+  var accent = parseColor("purple")
+  # Flags in any order before the command.
+  while i < args.len and args[i].startsWith("-"):
+    let flag = args[i]
+    if flag in ["--help", "-h"]:
+      # handled by the early return above for args[0]; tolerate here too
+      return 0
+    if flag == "--": break
+    if flag notin ["--color", "--title"]:
       let s = newStyle().foreground(parseColor("red"))
-      ttyout.writeLine(render(s, "ngum spin: --title requires text and a command"))
+      ttyout.writeLine(render(s, "ngum spin: unsupported option: " & flag), detectProfile())
       return 2
-    title = args[1]
-    i = 2
+    if i + 1 >= args.len:
+      let s = newStyle().foreground(parseColor("red"))
+      ttyout.writeLine(render(s, "ngum spin: " & flag & " requires a value"), detectProfile())
+      return 2
+    let value = args[i + 1]
+    if flag == "--color":
+      try:
+        accent = parseColorStrict(value, "--color")
+      except ValueError as error:
+        let s = newStyle().foreground(parseColor("red"))
+        ttyout.writeLine(render(s, "ngum spin: " & error.msg), detectProfile())
+        return 2
+    else:
+      title = value
+    i += 2
   if i < args.len and args[i] == "--": inc i
   if i >= args.len:
     let s = newStyle().foreground(parseColor("red"))
-    ttyout.writeLine(render(s, "ngum spin: missing command"))
+    ttyout.writeLine(render(s, "ngum spin: missing command — boring spinner, give me a job"), detectProfile())
     return 2
-  let s = newStyle().foreground(parseColor("cyan"))
-  ttyout.writeRaw(render(s, title) & "\n")
+  let s = newStyle().foreground(accent)
+  ttyout.writeRaw(downgradeSgr(render(s, title), detectProfile()) & "\n")
   let childArgs = if i + 1 < args.len: args[i+1..^1] else: @[]
   let child = startProcess(args[i], args = childArgs,
                            options = {poUsePath, poParentStreams})
@@ -65,7 +86,7 @@ proc main*(args: seq[string]): int =
     return 0
   if args[0] == "--version":
     let s = newStyle().foreground(parseColor("cyan")).bold()
-    ttyout.writeLine(render(s, "ngum " & ngumVersion))
+    ttyout.writeRaw(downgradeSgr(render(s, "ngum " & ngumVersion), detectProfile()) & "\n")
     return 0
   let rest = if args.len > 1: args[1..^1] else: @[]
   try:
@@ -77,11 +98,11 @@ proc main*(args: seq[string]): int =
     of "spin": result = runSpin(rest)
     else:
       let s = newStyle().foreground(parseColor("red"))
-      ttyout.writeLine(render(s, "ngum: unknown command '" & args[0] & "'"))
+      ttyout.writeLine(downgradeSgr(render(s, "ngum: unknown command '" & args[0] & "'"), detectProfile()))
       result = 2
   except CatchableError as error:
     let s = newStyle().foreground(parseColor("red"))
-    ttyout.writeLine(render(s, "ngum: " & error.msg))
+    ttyout.writeLine(downgradeSgr(render(s, "ngum: " & error.msg), detectProfile()))
     result = 1
 
 proc main*(): int = main(commandLineParams())

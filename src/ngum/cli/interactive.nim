@@ -2,7 +2,7 @@
 ## UI/help/errors go to stderr; stdout receives submitted values only.
 import std/[os, strutils, terminal, monotimes, times]
 import ../../tea/[key, term]
-import ../../gloss/ansi
+import ../../gloss/[ansi, style, color, ttyout]
 when defined(posix):
   import std/[posix, termios]
 
@@ -13,32 +13,39 @@ type
     items*: seq[string]
     height*: int
     password*, defaultYes*, help*, hasValue*: bool
+    multiSelect*: bool     ## choose --no-limit: space toggles, enter submits all
+    color*: Color          ## accent for selection/UI (default: purple)
+    rawColor*: string      ## original --color argument (for error messages)
 
 proc interactiveHelp*(command: string): string =
   let common = "  --header TEXT  --help (-h)\n"
   case command
   of "choose":
-    "Usage: ngum choose [--height N] [--header TEXT] [--] [ITEM ...]\n" &
-      common & "Arrows: select; Enter: submit; Escape: cancel. Items may come from piped lines."
+    "Usage: ngum choose [--height N] [--header TEXT] [--color COLOR] [--no-limit] [--] [ITEM ...]\n" &
+      common & "Arrows: pick; Space: toggle (--no-limit); Enter: commit; Escape: back out. Items come from arguments or piped lines."
   of "filter":
-    "Usage: ngum filter [--value QUERY] [--height N] [--header TEXT] [--] [ITEM ...]\n" &
-      common & "Type to filter (case-insensitive substring); up/down: select; Enter: submit; Escape: cancel."
+    "Usage: ngum filter [--value QUERY] [--height N] [--header TEXT] [--color COLOR] [--] [ITEM ...]\n" &
+      common & "Type to hunt (case-insensitive substring); up/down: select; Enter: commit; Escape: abort."
   of "input":
-    "Usage: ngum input [--value TEXT] [--placeholder TEXT] [--password] [--header TEXT]\n" &
-      common & "Type text; left/right/home/end: move; Backspace/Delete: edit; Enter: submit; Escape: cancel."
+    "Usage: ngum input [--value TEXT] [--placeholder TEXT] [--header TEXT] [--color COLOR]\n" &
+      common & "Type text; arrows: roam; Backspace/Delete: edit; Enter: send it on its way; Escape: forget it."
   of "write":
-    "Usage: ngum write [--value TEXT] [--placeholder TEXT] [--header TEXT]\n" &
-      common & "Type text; Ctrl-J: newline; Enter or Ctrl-D: submit; Escape: cancel. Left/right/home/end and deletion edit text."
+    "Usage: ngum write [--value TEXT] [--placeholder TEXT] [--header TEXT] [--color COLOR]\n" &
+      common & "Type text; Ctrl-J: newline; Enter or Ctrl-D: commit; Escape: delete it."
   of "confirm":
-    "Usage: ngum confirm [--default yes|no] [--affirmative TEXT] [--negative TEXT] [PROMPT]\n" &
-      common & "Arrows/Tab: select; y/n or Enter: answer; Escape: cancel. Status 0=yes, 1=no; no stdout."
+    "Usage: ngum confirm [--default yes|no] [--affirmative TEXT] [--negative TEXT] [--color COLOR] [PROMPT]\n" &
+      common & "Arrows/Tab: choose; y/n or Enter: answer; Escape: back away. Status 0=yes, 1=no; no stdout."
   else: raise newException(ValueError, "unknown interactive command: " & command)
+
+const defaultColorName* = "purple"
+proc defaultColor*(): Color = parseColor(defaultColorName)
 
 proc parseInteractiveArgs*(command: string; args: seq[string]): InteractiveOptions =
   ## Pure strict parser. Supports --flag=value and -- to end option parsing.
   discard interactiveHelp(command) # Validate command.
   result = InteractiveOptions(command: command, height: 8,
-    affirmative: "Yes", negative: "No", defaultYes: true)
+    affirmative: "Yes", negative: "No", defaultYes: true,
+    color: defaultColor())
   var i = 0
   var positional = false
   while i < args.len:
@@ -57,10 +64,17 @@ proc parseInteractiveArgs*(command: string; args: seq[string]): InteractiveOptio
     if not positional and arg.startsWith("-"):
       let eq = arg.find('=')
       let flag = if eq < 0: arg else: arg[0..<eq]
-      if flag notin ["--header", "--height", "--value", "--placeholder", "--default", "--affirmative", "--negative"]:
+      if flag notin ["--header", "--height", "--value", "--placeholder", "--default",
+                     "--affirmative", "--negative", "--color", "--no-limit"]:
         raise newException(ValueError, "unsupported option: " & flag)
+      if flag == "--no-limit":
+        if command != "choose":
+          raise newException(ValueError, flag & " is not supported by " & command)
+        result.multiSelect = true
+        continue
       let allowed =
-        flag == "--header" or
+        flag == "--header" or flag == "--color" or
+        (flag == "--no-limit" and command == "choose") or
         (flag == "--height" and command in ["choose", "filter"]) or
         (flag == "--value" and command in ["filter", "input", "write"]) or
         (flag == "--placeholder" and command in ["input", "write"]) or
@@ -74,6 +88,9 @@ proc parseInteractiveArgs*(command: string; args: seq[string]): InteractiveOptio
         inc i
       case flag
       of "--header": result.header = value
+      of "--color":
+        result.rawColor = value
+        result.color = parseColorStrict(value, "--color")
       of "--height":
         result.height = parseInt(value)
         if result.height notin 1..50: raise newException(ValueError, "--height must be between 1 and 50")
@@ -88,7 +105,7 @@ proc parseInteractiveArgs*(command: string; args: seq[string]): InteractiveOptio
     else:
       result.items.add arg
   if command in ["input", "write"] and result.items.len > 0:
-    raise newException(ValueError, command & " does not accept positional arguments")
+    raise newException(ValueError, command & " does not accept positional arguments (flags only — no backstory)")
   if command == "confirm":
     if result.items.len > 1: raise newException(ValueError, "confirm accepts one prompt")
     if result.items.len == 1: result.header = result.items[0]
@@ -121,6 +138,38 @@ proc safeLine(text: string; width: int): string =
   for c in plain.mitems:
     if ord(c) < 32 or ord(c) == 127: c = ' '
   ansi.cut(plain, 0, max(1, width))
+
+proc withPrefix(s, prefix: string): string = prefix & s
+
+proc headerRow(opts: InteractiveOptions; width: int): string =
+  ## Header line: accent + bold when there is one, empty otherwise.
+  if opts.header.len == 0: ""
+  else: newStyle().foreground(opts.color).bold().render(safeLine(opts.header, width))
+
+proc plainRow(marker, text: string; width: int): string =
+  ## Unselected row: dim, so the bold selection stands out without a block of
+  ## background color.
+  newStyle().faint().render("  " & safeLine(text, width - 2))
+
+proc selectedRow(opts: InteractiveOptions; marker, text: string;
+                 width: int; held: bool): string =
+  ## Selected row: bold accent text, no background. While Enter is held it
+  ## gains an underline (subtle, never a solid block).
+  var rowStyle: style.Style = newStyle().foreground(opts.color).bold()
+  if held: rowStyle = rowStyle.underline()
+  let cursor = rowStyle.render(marker & " ")
+  withPrefix(rowStyle.render(safeLine(text, width - 2)), cursor)
+
+proc submitHold(opts: InteractiveOptions; label: string; prefix = "") =
+  ## Brief held-Enter frame: underline on the selected row, then submit.
+  let (rows, cols) = getWinSize()
+  let width = max(1, cols - 2)
+  var frame = headerRow(opts, width) & "\n"
+  if label.len == 0: return
+  frame.add(selectedRow(opts, ">", prefix & label, width, true) & "\n")
+  stderr.write("\x1b[H\x1b[2J" & frame)
+  stderr.flushFile()
+  sleep(100)
 
 when defined(posix):
   proc readByte(input: File; timeoutMs: int; byte: var char): bool =
@@ -182,60 +231,132 @@ when defined(posix):
     var text = opts.value
     var cursor = text.len
     var selection = 0
+    var toggled = newSeq[bool](opts.items.len)
     var yes = opts.defaultYes
     try:
       stderr.write("\x1b[?1049h\x1b[?25l")
       while true:
         let (rows, cols) = getWinSize()
         let width = max(1, cols - 2)
-        var frame = safeLine(opts.header, width) & "\n"
+        var frame = headerRow(opts, width) & "\n"
         let matching = filterIndices(opts.items, if opts.command == "filter": text else: "")
         if matching.len > 0: selection = min(selection, matching.len - 1)
         else: selection = 0
         case opts.command
         of "choose", "filter":
-          if opts.command == "filter": frame.add("Filter: " & safeLine(text, width - 8) & "\n")
+          if opts.command == "filter":
+            let label = newStyle().foreground(opts.color).bold().render("Filter: ")
+            if text.len == 0:
+              frame.add(label & newStyle().foreground(opts.color).render("▏") &
+                newStyle().faint().render(" type to filter…") & "\n")
+            else:
+              frame.add(label & safeLine(text, width - 8) &
+                newStyle().foreground(opts.color).render("▏") & "\n")
           let height = min(opts.height, max(1, rows - 5))
           let first = max(0, selection - height + 1)
           for i in first..<min(matching.len, first + height):
-            frame.add((if i == selection: "> " else: "  ") & safeLine(opts.items[matching[i]], width) & "\n")
-          if matching.len == 0: frame.add("(no matches)\n")
-          frame.add("Up/down select | Enter submit | Escape cancel")
+            let src = matching[i]
+            let prefix = if opts.multiSelect:
+              (if toggled[src]: "[x] " else: "[ ] ")
+            else: ""
+            if i == selection:
+              frame.add(selectedRow(opts, ">", prefix & opts.items[src], width, false) & "\n")
+            else:
+              frame.add(plainRow(" ", prefix & opts.items[src], width) & "\n")
+          if matching.len == 0:
+            frame.add(newStyle().faint().render("(no matches)") & "\n")
+          frame.add(newStyle().faint().render(if opts.command == "filter":
+            "Type to filter · ↑/↓ select · Enter submit · Esc cancel"
+          elif opts.multiSelect:
+            "↑/↓ move · Space toggle · Enter submit all · Esc cancel"
+          else:
+            "↑/↓ select · Enter submit · Esc cancel"))
         of "confirm":
-          frame.add((if yes: "> " else: "  ") & safeLine(opts.affirmative, width) & "\n")
-          frame.add((if yes: "  " else: "> ") & safeLine(opts.negative, width) & "\n")
-          frame.add("Arrows/Tab select | Enter answer | Escape cancel")
+          let labels = [opts.affirmative, opts.negative]
+          for idx, label in labels:
+            let isSel = (if yes: idx == 0 else: idx == 1)
+            if isSel:
+              frame.add(selectedRow(opts, ">", label, width, false) & "\n")
+            else:
+              frame.add(plainRow(" ", label, width) & "\n")
+          frame.add(newStyle().faint().render(
+            "Arrows/Tab select | Enter answer | Escape cancel"))
         else:
-          if text.len == 0: frame.add("|" & safeLine(opts.placeholder, width - 1) & "\n")
+          if text.len == 0:
+            frame.add(newStyle().foreground(opts.color).render("▏"))
+            if opts.placeholder.len > 0:
+              frame.add(newStyle().faint().render(" " & opts.placeholder))
+            frame.add("\n")
           elif opts.password:
             frame.add(safeLine(repeat('*', cursor) & "|" & repeat('*', text.len - cursor), width) & "\n")
           else:
-            var display = text
-            display.insert("|", cursor)
-            let lines = display.split('\n')
-            for i in max(0, lines.len - max(1, rows - 5))..<lines.len:
-              frame.add(safeLine(lines[i], width) & "\n")
-          frame.add(if opts.command == "write": "Ctrl-J newline | Enter/Ctrl-D submit | Escape cancel" else: "Enter submit | Escape cancel")
+            # Keep the caret accent-colored; honour embedded newlines (write).
+            let caret = newStyle().foreground(opts.color).render("▏")
+            var lineStart = 0
+            var caretLine = 0
+            var caretCol = cursor
+            for li, ch in text:
+              if li == cursor: break
+              if ch == '\n':
+                inc caretLine
+                lineStart = li + 1
+            caretCol = cursor - lineStart
+            let lines = text.split('\n')
+            let height = max(1, rows - 5)
+            let firstLine = max(0, caretLine - height + 1)
+            for li in firstLine ..< min(lines.len, firstLine + height):
+              let plain = safeLine(lines[li], width - 1)
+              if li == caretLine:
+                let at = min(caretCol, plain.len)
+                frame.add(plain[0 ..< at] & caret & plain[at .. ^1] & "\n")
+              else:
+                frame.add(plain & "\n")
+          frame.add(newStyle().faint().render(if opts.command == "write":
+            "Ctrl-J newline · Enter/Ctrl-D submit · Esc cancel" else:
+            "Enter submit · Esc cancel"))
         stderr.write("\x1b[H\x1b[2J" & frame)
         stderr.flushFile()
         let k = readKey(input)
         let name = k.string
         if name == "esc": return 1
-        if name == "ctrl+c": return 130
+        if name == "ctrl+c" and opts.command in ["input", "write"]:
+          # Ctrl-C clears the text first; only exits once it is already empty.
+          if text.len > 0:
+            text = ""
+            cursor = 0
+            continue
+          return 130
+        if name == "ctrl+c":
+          return 130
         if k.kind == kRunes and k.seq.len == 0: return 1 # EOF, never busy-loop.
         if opts.command == "confirm":
-          if name in ["left", "right", "up", "down", "tab"]: yes = not yes
+          if name in ["left", "right", "up", "down", "tab"]:
+            yes = not yes
           elif name.toLowerAscii() == "y": return 0
           elif name.toLowerAscii() == "n": return 1
-          elif name == "enter": return (if yes: 0 else: 1)
+          elif name == "enter":
+            submitHold(opts, if yes: opts.affirmative else: opts.negative)
+            return (if yes: 0 else: 1)
           continue
         if opts.command in ["choose", "filter"]:
           if name == "up" or (name == "left" and opts.command == "choose"):
             selection = max(0, selection - 1)
           elif name == "down" or (name == "right" and opts.command == "choose"):
             selection = min(max(0, matching.len - 1), selection + 1)
+          elif name == " " and opts.command == "choose" and opts.multiSelect:
+            toggled[matching[selection]] = not toggled[matching[selection]]
           elif name == "enter" and matching.len > 0:
-            stdout.write(opts.items[matching[selection]] & "\n")
+            let label = opts.items[matching[selection]]
+            let prefix = if opts.multiSelect:
+              (if toggled[matching[selection]]: "[x] " else: "[ ] ") else: ""
+            submitHold(opts, label, prefix)
+            if opts.command == "choose" and opts.multiSelect:
+              var picked: seq[string]
+              for i, t in toggled:
+                if t: picked.add opts.items[i]
+              if picked.len > 0: stdout.write(picked.join("\n") & "\n")
+            else:
+              stdout.write(label & "\n")
             stdout.flushFile()
             return 0
           if opts.command == "choose": continue
@@ -282,7 +403,7 @@ proc runInteractive*(command: string; args: seq[string]): int =
       var owned = false
       if not isatty(stdin):
         if not open(input, "/dev/tty", fmRead):
-          raise newException(IOError, "interactive terminal required (no /dev/tty)")
+          raise newException(IOError, "interactive terminal required (no /dev/tty — no keyboard, like asking a cat to pick a cherry)")
         owned = true
       try:
         if not isatty(input) or not isatty(stderr):
@@ -301,7 +422,14 @@ proc runInteractive*(command: string; args: seq[string]): int =
     else:
       raise newException(IOError, "interactive commands currently require a POSIX terminal")
   except CatchableError as exc:
-    stderr.write(command & ": " & exc.msg & "\n")
+    # Errors go to stderr; style the label when stderr is a tty so piped
+    # consumers still get clean text.
+    let styled = downgradeSgr(newStyle()
+      .foreground(parseColor("red")).render("ngum " & command & ":"), cpAnsi16)
+    if isatty(stderr):
+      stderr.write(styled & " " & exc.msg & "\n")
+    else:
+      stderr.write("ngum " & command & ": " & exc.msg & "\n")
     return 2
 
 when isMainModule:

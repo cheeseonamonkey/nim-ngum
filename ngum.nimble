@@ -1,9 +1,9 @@
-# ngum — a Nim port of Charm gum: TUI primitives as a library.
+# ngum — composable TUI toolkit for Nim (grew out of a gum port).
 #
 # Hybrid package: import ngum in Nim, or install the ngum executable.
-version       = "0.3.0"
+version       = "0.4.0"
 author        = "adh"
-description   = "Charm gum for Nim: ANSI-aware styling, layout, input (keys + mouse), and terminal control — as composable library modules."
+description   = "Composable TUI toolkit for Nim (evolved from a Charm gum port): ANSI styling, layout, nested menus with checkboxes/typeahead, and keyboard/mouse input as library modules plus a gum-style CLI. Source: https://github.com/cheeseonamonkey/nim-ngum"
 license       = "MIT+"
 srcDir        = "src"
 installExt    = @["nim"]
