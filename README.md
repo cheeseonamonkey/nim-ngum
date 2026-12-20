@@ -216,3 +216,5 @@ step from creating a GitHub release.
 MIT+ — see [LICENSE](LICENSE).
 
 Feedback and contributions: <https://github.com/cheeseonamonkey/nim-ngum>
+
+<img src="https://cheeseonamonkey.goatcounter.com/count?p=/readme/nim-ngum" alt="">
